@@ -108,3 +108,31 @@ Añadido el 2026-10-24. Amon Hen se presenta cuando la v1 esté completa, en la 
   ventanas distintas. `get_nearby` devuelve ahora la ventana que usó (`window`), el panel la
   muestra junto al recuento ("between 07:39 and 08:25 UTC") y un test comprueba que la del panel
   empieza en el gap y no pasa de una hora. **Queda regrabar el GIF**, y eso necesita datos nuevos.
+
+## Hecho el 2026-11-10
+
+- **La grabadora vuelve a grabar, en Google Cloud** (punto 1 de "Antes de meterlo en el CV" y paso 1
+  del camino crítico, sin esperar a la Pi). Una VM `vigia` (e2-medium, `europe-north1-b`, Finlandia)
+  lleva la ingesta, el servidor en vivo y el brief de las 08:00. Sigue la base del portátil: sus
+  178 expedientes y la etiqueta están allí, y el hueco del 20-oct al 10-nov quedó registrado como
+  una caída nuestra. Todo está en [`deploy/gcp/`](../deploy/gcp/README.md).
+- **Parte del punto 4 de "Después de la v1"** ("que funcione solo"): copia nocturna de la base y del
+  archivo crudo a un bucket, y un correo si pasan 15 minutos sin un latido sano. La VM no tiene IP
+  pública; el panel se abre con `deploy/gcp/panel.sh`.
+- **Falta para que investigue:** meter la VM en la tailnet (instalar Tailscale y
+  `sudo tailscale up --hostname=vigia-gcp`). `VIGIA_LOCAL_URL` ya apunta al PC. Mientras tanto los
+  casos esperan como `pending_no_model`.
+- **Ojo con los créditos:** cuesta unos 30 € al mes. Si la cuenta de prueba de GCP caduca, la VM se
+  para; la copia del bucket sirve para seguir en la Pi (`deploy/gcp/README.md`, "Backups").
+- **Sin tocar:** la demo pública (T078) y el conjunto etiquetado (T075) siguen esperando la
+  confirmación de Marcos. Las posiciones del 19 y 20 de octubre se borran de la VM a los 30 días
+  (hacia el 19-nov) salvo que se registren con `bun run record`; siguen en el portátil y en el bucket.
+
+## 2026-12-11: fuera de Google Cloud
+
+- **La VM `vigia`, su disco y el NAT están borrados.** Se acabaron los créditos de GCP y la cuenta empezó a
+  cobrar. Grabó del 10-nov al 11-dic.
+- **Lo grabado sigue en el bucket** `vigia-backups-…`: la base de cada noche y el archivo crudo, hasta la
+  copia del 11-dic a las 01:38 UTC. Se pierden unas 9 horas del 11-dic.
+- **Para volver a grabar:** en la Pi o en el PC, sembrando la base desde el bucket (`deploy/gcp/README.md`,
+  "Backups"). `deploy/gcp/provision.sh` monta la VM otra vez, pero cuesta ~30 €/mes y ya no hay créditos.

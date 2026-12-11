@@ -1,0 +1,38 @@
+# Vigía: panel, API, detector, coverage and the agent's queue, in live mode. The system-unit
+# version of deploy/vigia-server.service, for the VM.
+#
+#   journalctl -u vigia-server -f
+#
+# Live mode listens on 127.0.0.1 only: it can investigate and label (R13). The VM has no public
+# address either. To open the panel: deploy/gcp/panel.sh, then http://localhost:4250.
+
+[Unit]
+Description=Vigía server (live)
+After=network-online.target vigia-ingest.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=vigia
+Group=vigia
+WorkingDirectory=/var/lib/vigia
+EnvironmentFile=/etc/vigia/vigia.env
+ExecStart=/usr/local/bin/bun run /opt/vigia/current/src/cli/server.ts
+Restart=always
+RestartSec=5
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/vigia
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

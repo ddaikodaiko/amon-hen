@@ -1,0 +1,38 @@
+# Vigía: AIS ingest (Digitraffic MQTT -> SQLite and data/raw). The system-unit version of
+# deploy/vigia-ingest.service, for the VM: its own user, and the filesystem read-only except the data.
+#
+#   journalctl -u vigia-ingest -f
+#
+# After 10 minutes without a connection the process exits with an error, and Restart=always starts
+# a fresh one.
+
+[Unit]
+Description=Vigía AIS ingest
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=vigia
+Group=vigia
+WorkingDirectory=/var/lib/vigia
+EnvironmentFile=/etc/vigia/vigia.env
+ExecStart=/usr/local/bin/bun run /opt/vigia/current/src/cli/ingest.ts
+Restart=always
+RestartSec=5
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/vigia
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

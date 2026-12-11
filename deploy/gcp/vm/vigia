@@ -1,0 +1,14 @@
+#!/bin/sh
+# Runs one of Vigía's commands on the VM as the services do: same user, settings and data.
+#
+#   sudo vigia eval
+#   sudo vigia investigate --ids 1,2 --profile local
+#   sudo vigia brief --date 2026-11-10
+set -eu
+[ $# -ge 1 ] || { echo "usage: vigia <command> [args]   (the commands are in /opt/vigia/current/src/cli)" >&2; exit 2; }
+cmd="$1"
+shift
+script="/opt/vigia/current/src/cli/$cmd.ts"
+[ -f "$script" ] || { echo "vigia: no such command: $cmd" >&2; exit 2; }
+cd /var/lib/vigia
+exec runuser -u vigia -- sh -c 'set -a; . /etc/vigia/vigia.env; set +a; exec /usr/local/bin/bun run "$0" "$@"' "$script" "$@"

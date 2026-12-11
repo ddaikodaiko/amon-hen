@@ -1,0 +1,19 @@
+# Vigía: one heartbeat to Cloud Logging, started by vigia-heartbeat.timer. The alert of
+# deploy/gcp/monitoring.sh fires when the healthy ones stop arriving.
+
+[Unit]
+Description=Vigía heartbeat
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=vigia
+Group=vigia
+WorkingDirectory=/var/lib/vigia
+ExecStart=/usr/local/lib/vigia/heartbeat.sh
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/vigia
+ProtectHome=true
+PrivateTmp=true

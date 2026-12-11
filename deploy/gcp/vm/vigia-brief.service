@@ -1,0 +1,24 @@
+# Vigía: the daily brief (FR-023), started by vigia-brief.timer.
+#
+#   systemctl list-timers vigia-brief.timer
+#   journalctl -u vigia-brief
+#
+# Writes the sections at once. The paragraph comes from the model if it answers now; if not,
+# vigia-server writes it when the model is back (R11).
+
+[Unit]
+Description=Vigía daily brief
+
+[Service]
+Type=oneshot
+User=vigia
+Group=vigia
+WorkingDirectory=/var/lib/vigia
+EnvironmentFile=/etc/vigia/vigia.env
+ExecStart=/usr/local/bin/bun run /opt/vigia/current/src/cli/brief.ts
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/vigia
+ProtectHome=true
+PrivateTmp=true

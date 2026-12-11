@@ -1,0 +1,23 @@
+# Vigía: off-site backup of the database and the raw archive, started by vigia-backup.timer.
+#
+#   systemctl start vigia-backup && journalctl -u vigia-backup -n 20
+
+[Unit]
+Description=Vigía backup to Cloud Storage
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=vigia
+Group=vigia
+WorkingDirectory=/var/lib/vigia
+EnvironmentFile=/etc/vigia/ops.env
+ExecStart=/usr/local/lib/vigia/backup.sh
+Nice=10
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/vigia
+ProtectHome=true
+PrivateTmp=true
