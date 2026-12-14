@@ -2,6 +2,8 @@
 
 **An AI analyst that watches the Gulf of Finland for ships that go silent, and says, with evidence, whether each one fell out of receiver range or likely switched its transponder off.**
 
+[Watch the 32-second showcase](docs/media/amon-hen.mp4) · Follow the BALT FLOT 4 alert from the map to the AIS tracks of four nearby ships. Spanish captions and instrumental music.
+
 ![The map replaying the recording of 19 October 2026 at 300 times real speed: ships move along the gulf, and each column is a ship that went silent](docs/media/map.gif)
 
 Ships broadcast their position over AIS. When one goes silent, the usual reason is mundane: the shore receivers could not hear it. Sometimes the transponder was switched off, which is what a ship does when it does not want to be followed. Amon Hen records the public AIS feed of the Gulf of Finland, detects the silences, and has an LLM agent investigate each one with tools over the recorded data. Every verdict comes with the evidence it rests on and the full trace of how the agent got there. The agent is then measured against a naive rule on cases labelled by hand, blind.
@@ -20,7 +22,7 @@ Above, the map replays the real recording of 19 October 2026 at 300 times real s
 
 ![One alert, from the list to the analyst's verdict and the trace of its investigation](docs/media/case.gif)
 
-One alert: **BALT FLOT 4**, a Russian-flagged tanker bound for Vysotsk, silent for an hour. Before the silence its track draws impossible circles, jumps that would need more than 50 knots: GNSS interference or spoofing, both common in this gulf. The analyst calls it *unclear*. Each piece of its evidence cites a step of the investigation, and clicking one opens that step: the tool it called, what it asked and what the tool answered. The model wrote the verdict, but the tools did the measuring.
+One alert: **BALT FLOT 4**, a Russian-flagged tanker bound for Vysotsk, silent for an hour. Before the silence its track draws impossible circles, jumps that would need more than 50 knots: GNSS interference or spoofing, both common in this gulf. The analyst calls it *unclear* in the run shown in this GIF. The video shows a different run of the same case. Neither verdict establishes why the signal disappeared. Each piece of its evidence cites a step of the investigation, and clicking one opens that step: the tool it called, what it asked and what the tool answered. The model wrote the verdict, but the tools did the measuring.
 
 ## What the finished product will do
 
