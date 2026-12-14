@@ -27,11 +27,11 @@ export function healthClosedUntil(db: Database): number | null {
   return v === null ? null : Number(v);
 }
 
-export function countMessage(db: Database, ts: number): void {
+export function countMessage(db: Database, ts: number, count = 1): void {
   db.query(
-    `INSERT INTO ingest_minutes (minute_ts, connected, msg_count) VALUES (?, 1, 1)
-     ON CONFLICT (minute_ts) DO UPDATE SET msg_count = msg_count + 1, connected = 1`,
-  ).run(floorMin(ts));
+    `INSERT INTO ingest_minutes (minute_ts, connected, msg_count) VALUES (?, 1, ?)
+     ON CONFLICT (minute_ts) DO UPDATE SET msg_count = msg_count + excluded.msg_count, connected = 1`,
+  ).run(floorMin(ts), count);
 }
 
 /** Records the connection state at the end of that minute. */

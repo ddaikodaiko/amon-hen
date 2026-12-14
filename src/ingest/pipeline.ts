@@ -15,7 +15,7 @@ function inRegion(lat: number, lon: number): boolean {
  * vessel may enter the region later); positions only inside the region, at most one every 30 s.
  * Returns whether something was stored.
  */
-export function applyMessage(db: Database, msg: ParsedMessage): boolean {
+export function applyMessage(db: Database, msg: ParsedMessage, lastStored?: Map<number, number>): boolean {
   if (msg.kind === "static") {
     db.query(
       `INSERT INTO vessels (mmsi, name, callsign, destination, imo, ship_type, ais_class, length_m, width_m, flag_mid, updated_at)
@@ -41,19 +41,22 @@ export function applyMessage(db: Database, msg: ParsedMessage): boolean {
   }
 
   if (!inRegion(msg.lat, msg.lon)) return false;
-  db.query("INSERT INTO vessels (mmsi, flag_mid, updated_at) VALUES (?, ?, ?) ON CONFLICT (mmsi) DO NOTHING").run(
-    msg.mmsi,
-    midOf(msg.mmsi),
-    msg.ts,
-  );
-  const last = db
+  // Archive imports can reuse the last timestamp within a single writer transaction.
+  const last = lastStored?.get(msg.mmsi) ?? db
     .query<{ ts: number }, [number]>("SELECT ts FROM positions WHERE mmsi = ? ORDER BY ts DESC LIMIT 1")
-    .get(msg.mmsi);
-  if (last !== null && msg.ts - last.ts < THRESHOLDS.positionEveryMs) return false;
+    .get(msg.mmsi)?.ts;
+  if (last !== undefined) {
+    if (msg.ts - last < THRESHOLDS.positionEveryMs) return false;
+  } else {
+    db.query("INSERT INTO vessels (mmsi, flag_mid, updated_at) VALUES (?, ?, ?) ON CONFLICT (mmsi) DO NOTHING").run(
+      msg.mmsi, midOf(msg.mmsi), msg.ts,
+    );
+  }
   db.query(
     `INSERT INTO positions (mmsi, ts, lat, lon, sog, cog, heading, nav_status)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(msg.mmsi, msg.ts, msg.lat, msg.lon, msg.sog, msg.cog, msg.heading, msg.nav_status);
+  lastStored?.set(msg.mmsi, msg.ts);
   return true;
 }
 

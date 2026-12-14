@@ -1,3 +1,4 @@
+import { Fleet } from "./fleet.ts";
 import type { Confidence, Meta, StreamEvents, VerdictValue, VesselTick } from "../api.ts";
 
 // The panel's side of GET /api/stream. In replay the clock lives in the connection: changing speed
@@ -36,10 +37,10 @@ export class Feed {
 
   connect(opts: { at?: number; speed?: number } = {}): void {
     this.close();
-    const q = new URLSearchParams();
+    const q = new URLSearchParams({ delta: "1" });
     if (opts.at !== undefined) q.set("at", String(Math.round(opts.at)));
     if (opts.speed !== undefined) q.set("speed", String(opts.speed));
-    const es = new EventSource(`/api/stream${q.size > 0 ? `?${q}` : ""}`);
+    const es = new EventSource(`/api/stream?${q}`);
     this.source = es;
     const on = <K extends keyof StreamEvents>(kind: K, handle: (data: StreamEvents[K]) => void) =>
       es.addEventListener(kind, (e) => handle(JSON.parse((e as MessageEvent<string>).data) as StreamEvents[K]));
@@ -51,13 +52,17 @@ export class Feed {
       this.range = d.range;
       this.clearMarks();
       this.trailOf.clear();
+      this.trails = [];
     });
-    on("positions", (d) => {
-      this.t = d.t;
-      this.vessels = d.vessels;
-      this.expireMarks(d.t);
-      this.extendTrails(d.t, d.vessels);
-    });
+    const fleet = new Fleet();
+    const draw = (frame: StreamEvents["positions"] | StreamEvents["delta"]) => {
+      this.t = frame.t;
+      this.vessels = fleet.apply(frame);
+      this.expireMarks(frame.t);
+      this.extendTrails(frame.t, this.vessels);
+    };
+    on("positions", draw);
+    on("delta", draw);
     on("candidate", (d) => {
       // Live sends a mark again when its vessel is back: it keeps the verdict it may have.
       const prev = this.byId.get(d.id);
@@ -74,6 +79,7 @@ export class Feed {
     on("reset", () => {
       this.clearMarks();
       this.trailOf.clear();
+      this.trails = [];
     });
     es.onopen = () => (this.connected = true);
     es.onerror = () => {
@@ -104,15 +110,27 @@ export class Feed {
   /** A point per new position; vessels no longer heard from lose their trail. */
   private extendTrails(t: number, vessels: VesselTick[]): void {
     const heard = new Set<number>();
+    let changed = false;
     for (const [mmsi, lat, lon] of vessels) {
       heard.add(mmsi);
       const trail = this.trailOf.get(mmsi) ?? [];
       const last = trail.at(-1);
-      if (last === undefined || last[1] !== lon || last[2] !== lat) trail.push([t, lon, lat]);
-      while (trail.length > 0 && trail[0]![0] < t - TRAIL_MS) trail.shift();
+      if (last === undefined || last[1] !== lon || last[2] !== lat) {
+        trail.push([t, lon, lat]);
+        if (trail.length > 1) changed = true;
+      }
+      while (trail.length > 0 && trail[0]![0] < t - TRAIL_MS) {
+        if (trail.length > 1) changed = true;
+        trail.shift();
+      }
       this.trailOf.set(mmsi, trail);
     }
-    for (const mmsi of this.trailOf.keys()) if (!heard.has(mmsi)) this.trailOf.delete(mmsi);
+    for (const [mmsi, trail] of this.trailOf) {
+      if (heard.has(mmsi)) continue;
+      if (trail.length > 1) changed = true;
+      this.trailOf.delete(mmsi);
+    }
+    if (!changed) return;
     this.trails = [...this.trailOf.values()].filter((tr) => tr.length > 1).map((tr) => tr.map(([, lon, lat]) => [lon, lat]));
   }
 

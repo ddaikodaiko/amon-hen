@@ -50,6 +50,13 @@ describe("record --kind demo", () => {
     const perMinute = `SELECT mmsi, ts / 60000 FROM positions WHERE ts >= ${FROM} AND ts < ${TO} GROUP BY 1, 2`;
     expect(count(db, "SELECT * FROM positions")).toBe(count(src, perMinute));
     expect(stats.positions).toBe(count(src, perMinute));
+    const earliest = src.query(
+      `SELECT mmsi, min(ts) AS ts FROM positions WHERE ts >= ${FROM} AND ts < ${TO}
+       GROUP BY mmsi, ts / 60000 ORDER BY mmsi, min(ts)`,
+    ).all();
+    expect(db.query("SELECT mmsi, ts FROM positions ORDER BY mmsi, ts").all()).toEqual(earliest);
+    expect(db.query("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+    expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(count(db, "SELECT mmsi, ts / 60000 FROM positions GROUP BY 1, 2 HAVING count(*) > 1")).toBe(0);
     expect(count(db, `SELECT * FROM positions WHERE ts < ${FROM} OR ts >= ${TO}`)).toBe(0);
     // Positions are stored every 30 s: the demo keeps about half.

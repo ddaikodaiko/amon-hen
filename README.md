@@ -57,6 +57,8 @@ bun run demo --db data/vigia.sqlite   # replay it, read-only → http://localhos
 
 On the map, ships move and silences appear when the detector would have flagged them. For the analyst's verdicts, run the agent with Ollama serving `qwen3:8b` (see [Running it live](#running-it-live)). Then open a case to read its dossier, and click a cited piece of evidence to jump to the step of the trace that produced it.
 
+See [performance measurements and reproduction steps](docs/performance.md) for replay, archive import, detection, coverage and demo export.
+
 ## How it works
 
 ```

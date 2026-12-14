@@ -23,19 +23,26 @@ export function thresholdFor(cls: AisClass): number {
   return cls === "A" ? THRESHOLDS.gapClassAMs : THRESHOLDS.gapClassBMs;
 }
 
-/**
- * Silences of `thresholdMs` or more between consecutive fixes (sorted by time), plus the open
- * one after the last fix if it already lasts that long at `horizon`. The navigation status the
- * vessel declares does not matter: under way or at anchor, a silence is a silence.
- */
-export function findGaps(fixes: readonly Fix[], thresholdMs: number, horizon: number): Gap[] {
-  const gaps: Gap[] = [];
-  for (let i = 1; i < fixes.length; i++) {
-    const a = fixes[i - 1]!;
-    const b = fixes[i]!;
-    if (b.ts - a.ts >= thresholdMs) gaps.push({ start: a, end: b });
+/** Silences include the exact threshold, regardless of navigation status. */
+export class GapScan {
+  private readonly gaps: Gap[] = [];
+
+  constructor(private readonly threshold: number, private last: Fix | null = null) {}
+
+  push(fix: Fix): void {
+    if (this.last && fix.ts - this.last.ts >= this.threshold) this.gaps.push({ start: this.last, end: fix });
+    this.last = fix;
   }
-  const last = fixes.at(-1);
-  if (last !== undefined && horizon - last.ts >= thresholdMs) gaps.push({ start: last, end: null });
-  return gaps;
+
+  finish(horizon: number): Gap[] {
+    if (this.last && horizon - this.last.ts >= this.threshold) this.gaps.push({ start: this.last, end: null });
+    this.last = null;
+    return this.gaps;
+  }
+}
+
+export function findGaps(fixes: readonly Fix[], thresholdMs: number, horizon: number): Gap[] {
+  const scan = new GapScan(thresholdMs);
+  for (const fix of fixes) scan.push(fix);
+  return scan.finish(horizon);
 }

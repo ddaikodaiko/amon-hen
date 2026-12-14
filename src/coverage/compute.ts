@@ -27,19 +27,16 @@ export interface Tally {
 /** cell_id * 24 + hour_utc */
 const keyOf = (cell: number, ts: number) => cell * 24 + new Date(ts).getUTCHours();
 
-const knotsBetween = (a: Fix, b: Fix) => (b.ts > a.ts ? distanceNm(a, b) / ((b.ts - a.ts) / 3_600_000) : 0);
+type Point = Pick<Fix, "ts" | "lat" | "lon" | "sog">;
+
+const knotsBetween = (a: Point, b: Point) => (b.ts > a.ts ? distanceNm(a, b) / ((b.ts - a.ts) / 3_600_000) : 0);
 
 function inOutage(outages: readonly Outage[], minute: number): boolean {
   return outages.some((o) => o.start_ts <= minute && (o.end_ts === null || minute < o.end_ts));
 }
 
-/** Adds one vessel's minutes (fixes sorted by time) to `into`. */
-export function vesselMinutes(
-  fixes: readonly Fix[],
-  outages: readonly Outage[],
-  grid: Grid,
-  into: Map<number, Tally> = new Map(),
-): Map<number, Tally> {
+// A fix only needs its successor to settle its minute and any silence that follows.
+function counter(outages: readonly Outage[], grid: Grid, into: Map<number, Tally>) {
   const add = (lat: number, lon: number, minute: number, knots: number, received: boolean) => {
     if (knots <= MIN_KNOTS || inOutage(outages, minute)) return;
     const cell = grid.cellId(lat, lon);
@@ -51,25 +48,35 @@ export function vesselMinutes(
     into.set(k, t);
   };
 
-  let lastMinute = Number.NEGATIVE_INFINITY;
-  for (let i = 0; i < fixes.length; i++) {
-    const a = fixes[i]!;
-    const b = fixes[i + 1];
+  return (a: Point, first: boolean, b?: Point) => {
     const minute = Math.floor(a.ts / MIN) * MIN;
-    // The first fix of a minute stands for it.
-    if (minute > lastMinute) {
-      const neighbour = b ?? fixes[i - 1];
-      add(a.lat, a.lon, minute, a.sog ?? (neighbour === undefined ? 0 : knotsBetween(a, neighbour)), true);
-      lastMinute = minute;
-    }
-    if (b === undefined || b.ts - a.ts > MAX_FOLLOW_MS) continue;
-    // The silent minutes up to b's, placed on the straight line from a to b at their middle.
+    if (first) add(a.lat, a.lon, minute, a.sog ?? (b ? knotsBetween(a, b) : 0), true);
+    if (!b || b.ts < minute + 2 * MIN || b.ts - a.ts > MAX_FOLLOW_MS) return;
     const knots = knotsBetween(a, b);
+    if (knots <= MIN_KNOTS) return;
+    // Place silent minutes on the straight line at their midpoint.
     for (let m = minute + MIN; m < Math.floor(b.ts / MIN) * MIN; m += MIN) {
       const f = (m + MIN / 2 - a.ts) / (b.ts - a.ts);
       add(a.lat + (b.lat - a.lat) * f, a.lon + (b.lon - a.lon) * f, m, knots, false);
     }
+  };
+}
+
+export function vesselMinutes(
+  fixes: Iterable<Point>,
+  outages: readonly Outage[],
+  grid: Grid,
+  into: Map<number, Tally> = new Map(),
+): Map<number, Tally> {
+  const count = counter(outages, grid, into);
+  let prev: Point | undefined;
+  let first = true;
+  for (const fix of fixes) {
+    if (prev) count(prev, first, fix);
+    first = !prev || Math.floor(prev.ts / MIN) !== Math.floor(fix.ts / MIN);
+    prev = fix;
   }
+  if (prev) count(prev, first);
   return into;
 }
 
@@ -81,18 +88,30 @@ function windowTallies(db: Database, from: number, to: number, grid: Grid, mmsi?
   const outages = db
     .query<Outage, [number, number]>("SELECT start_ts, end_ts FROM outages WHERE start_ts < ? AND (end_ts IS NULL OR end_ts > ?)")
     .all(to, from);
-  const fixesOf = db.query<Fix, [number, number, number]>(
-    "SELECT ts, lat, lon, sog, cog, nav_status FROM positions WHERE mmsi = ? AND ts >= ? AND ts < ? ORDER BY ts",
-  );
-  const vessels =
-    mmsi !== undefined
-      ? [mmsi]
-      : db
-          .query<{ mmsi: number }, [number, number]>("SELECT DISTINCT mmsi FROM positions WHERE ts >= ? AND ts < ?")
-          .all(from, to)
-          .map((r) => r.mmsi);
+  if (mmsi !== undefined) {
+    const fixes = db.query<Point, [number, number, number]>(
+      "SELECT ts, lat, lon, sog FROM positions WHERE mmsi = ? AND ts >= ? AND ts < ? ORDER BY ts",
+    ).iterate(mmsi, from, to);
+    return vesselMinutes(fixes, outages, grid);
+  }
+
+  // Walk the time index once, keeping only one pending fix per vessel.
   const tallies = new Map<number, Tally>();
-  for (const v of vessels) vesselMinutes(fixesOf.all(v, from, to), outages, grid, tallies);
+  const count = counter(outages, grid, tallies);
+  const pending = new Map<number, { fix: Point; first: boolean }>();
+  const rows = db.query<Point & { mmsi: number }, [number, number]>(
+    "SELECT mmsi, ts, lat, lon, sog FROM positions WHERE ts >= ? AND ts < ? ORDER BY ts",
+  );
+  for (const fix of rows.iterate(from, to)) {
+    const prev = pending.get(fix.mmsi);
+    if (prev) count(prev.fix, prev.first, fix);
+    const first = !prev || Math.floor(prev.fix.ts / MIN) !== Math.floor(fix.ts / MIN);
+    if (prev) {
+      prev.fix = fix;
+      prev.first = first;
+    } else pending.set(fix.mmsi, { fix, first });
+  }
+  for (const { fix, first } of pending.values()) count(fix, first);
   return tallies;
 }
 

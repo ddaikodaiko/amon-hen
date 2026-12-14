@@ -6,6 +6,7 @@ import { CELL_DEG, Grid } from "../../geo/grid";
 import { shipTypeLabel } from "../../geo/ship-type";
 import type * as Api from "../../shared/api";
 import { HttpError, type Route } from "../http";
+import { staticAsset } from "../static";
 import { parse } from "./parse";
 
 // What the map draws besides the stream: the coverage layer and the selected vessel.
@@ -92,10 +93,10 @@ export const LAND_FILE = new URL("../../../data/land.geojson", import.meta.url).
 const land: Route = {
   method: "GET",
   path: "/api/land",
-  handler: async () => {
+  handler: async ({ req }) => {
     const file = Bun.file(LAND_FILE);
     if (!(await file.exists())) throw new HttpError(404, "not_found", "data/land.geojson is not there yet (T039)");
-    return new Response(file, { headers: { "content-type": "application/geo+json", "cache-control": "max-age=86400" } });
+    return staticAsset(req, LAND_FILE, "max-age=86400", "application/geo+json");
   },
 };
 

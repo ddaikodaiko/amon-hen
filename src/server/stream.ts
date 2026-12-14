@@ -3,7 +3,7 @@ import type { Database } from "../db";
 import { flagOf } from "../geo/mid";
 import { nearestPlace } from "../geo/places";
 import { shipTypeLabel } from "../geo/ship-type";
-import { positionsAt, type Range, ReplayClock, recordedRange, SPEEDS, type Speed } from "../replay/clock";
+import { PositionFrames, type Range, ReplayClock, recordedRange, SPEEDS, type Speed } from "../replay/clock";
 import type { StreamEvents } from "../shared/api";
 import { HttpError, type Route } from "./http";
 
@@ -31,8 +31,8 @@ interface MarkRow {
   ship_type: number | null;
 }
 
-const MARK_SELECT = `SELECT c.id, c.mmsi, c.start_lat AS lat, c.start_lon AS lon, c.gap_start, c.gap_end, v.name, v.ship_type
-  FROM candidates c JOIN vessels v ON v.mmsi = c.mmsi`;
+const MARK_SELECT = `SELECT c.id, c.mmsi, c.start_lat AS lat, c.start_lon AS lon, c.gap_start, c.gap_end, v.name, v.ship_type`;
+const MARK_FROM = "FROM candidates c JOIN vessels v ON v.mmsi = c.mmsi";
 
 function markEvent({ ship_type, ...r }: MarkRow): StreamEvent {
   const data: StreamEvents["candidate"] = { ...r, flag: flagOf(r.mmsi), type_label: shipTypeLabel(ship_type), near: nearestPlace(r.lat, r.lon) };
@@ -54,21 +54,53 @@ const REPLAY: Timing = {
   ready: `coalesce(c.gap_end, c.gap_start + ${THRESHOLDS.triggerMs})`,
 };
 
+// Read an hour ahead on immutable recordings. Keep SQL order even when class A
+// and B gaps appear in a different order than their start times.
+class ReplayWindow<T> {
+  private start = Infinity;
+  private end = -Infinity;
+  private rows: (T & { visible: number })[] = [];
+
+  between(from: number, to: number, load: (to: number) => (T & { visible: number })[]): T[] {
+    if (from < this.start || to > this.end) {
+      this.end = to + 60 * MIN;
+      this.rows = load(this.end);
+    }
+    const result: T[] = [];
+    for (const row of this.rows) {
+      if (row.visible > from && row.visible <= to) {
+        const { visible, ...data } = row;
+        result.push(data as T);
+      }
+    }
+    // After the initial snapshot retain only the upcoming hour.
+    if (result.length) this.rows = this.rows.filter((row) => row.visible > to);
+    this.start = to;
+    return result;
+  }
+}
+
 export class StreamSession {
+  private readonly upcomingMarks = new ReplayWindow<MarkRow>();
+  private readonly upcomingVerdicts = new ReplayWindow<StreamEvents["dossier"]>();
+  private readonly frames: PositionFrames;
   private prev: number | null = null;
   private minute: number | null = null;
-  private readonly sentMarks = new Set<number>();
+  private sentMarks = new Set<number>();
   /** Live: marks sent while the vessel was still silent, to send again when it is back. */
   private readonly openMarks = new Set<number>();
   private checkedOpen = 0;
-  private readonly sentVerdicts = new Set<string>();
+  private sentVerdicts = new Set<string>();
 
   constructor(
     private readonly db: Database,
     private readonly mode: StreamEvents["hello"]["mode"],
     private readonly time: () => number,
     private readonly replay: ReplayClock | null = null,
-  ) {}
+    delta = false,
+  ) {
+    this.frames = new PositionFrames(db, replay !== null, delta);
+  }
 
   private get timing(): Timing {
     return this.replay === null ? LIVE : REPLAY;
@@ -94,11 +126,11 @@ export class StreamSession {
       this.minute = null;
       out.push({ event: "reset", data: { t } }, ...this.snapshot(t));
     } else {
-      const from = (this.prev ?? t) - OVERLAP_MS;
+      const from = (this.prev ?? t) - (this.replay ? 0 : OVERLAP_MS);
       out.push(...this.marks(from, t), ...this.closed(t), ...this.verdicts(from, t));
       this.prev = t;
     }
-    out.push({ event: "positions", data: { t, vessels: positionsAt(this.db, t) } });
+    out.push(this.frames.next(t));
     out.push(...this.health(t));
     return out;
   }
@@ -110,20 +142,21 @@ export class StreamSession {
   }
 
   private marks(from: number, to: number): StreamEvent[] {
-    const rows = this.db
-      .query<MarkRow, [number, number]>(
-        `${MARK_SELECT}
-         WHERE c.state NOT IN ('detected', 'discarded') AND ${this.timing.seen} > ? AND ${this.timing.seen} <= ?
-         ORDER BY c.gap_start`,
-      )
-      .all(from, to)
-      .filter((r) => !this.sentMarks.has(r.id));
-    for (const r of rows) {
-      this.sentMarks.add(r.id);
-      // Replay knows when each vessel came back (the panel cuts the silence at the time it shows);
-      // live finds out later.
-      if (this.replay === null && r.gap_end === null) this.openMarks.add(r.id);
+    const load = (end: number) => this.db.query<MarkRow & { visible: number }, [number, number]>(
+      `${MARK_SELECT}, ${this.timing.seen} AS visible ${MARK_FROM}
+       WHERE c.state NOT IN ('detected', 'discarded') AND visible > ? AND visible <= ? ORDER BY c.gap_start`,
+    ).all(from, end);
+    if (this.replay) return this.upcomingMarks.between(from, to, load).map(markEvent);
+    // Only IDs in the overlap can be returned by the next live query.
+    const recent = new Set<number>();
+    const rows: MarkRow[] = [];
+    for (const { visible, ...row } of load(to)) {
+      if (visible > to - OVERLAP_MS) recent.add(row.id);
+      if (this.sentMarks.has(row.id)) continue;
+      if (row.gap_end === null) this.openMarks.add(row.id);
+      rows.push(row);
     }
+    this.sentMarks = recent;
     return rows.map(markEvent);
   }
 
@@ -133,7 +166,7 @@ export class StreamSession {
     this.checkedOpen = t;
     const ids = [...this.openMarks];
     const rows = this.db
-      .query<MarkRow, number[]>(`${MARK_SELECT} WHERE c.gap_end IS NOT NULL AND c.id IN (${ids.map(() => "?").join(", ")})`)
+      .query<MarkRow, number[]>(`${MARK_SELECT} ${MARK_FROM} WHERE c.gap_end IS NOT NULL AND c.id IN (${ids.map(() => "?").join(", ")})`)
       .all(...ids);
     for (const r of rows) this.openMarks.delete(r.id);
     return rows.map(markEvent);
@@ -142,15 +175,20 @@ export class StreamSession {
   private verdicts(from: number, to: number): StreamEvent[] {
     // Replay shows the newest dossier; live, each new one as it is written.
     const newest = this.replay === null ? "" : "AND d.version = (SELECT max(version) FROM dossiers WHERE candidate_id = c.id)";
-    const rows = this.db
-      .query<StreamEvents["dossier"], [number, number]>(
-        `SELECT d.candidate_id, d.version, d.verdict, d.confidence FROM dossiers d JOIN candidates c ON c.id = d.candidate_id
-         WHERE ${this.timing.ready} > ? AND ${this.timing.ready} <= ? ${newest}
-         ORDER BY ${this.timing.ready}`,
-      )
-      .all(from, to)
-      .filter((r) => !this.sentVerdicts.has(`${r.candidate_id}:${r.version}`));
-    for (const r of rows) this.sentVerdicts.add(`${r.candidate_id}:${r.version}`);
+    const load = (end: number) => this.db.query<StreamEvents["dossier"] & { visible: number }, [number, number]>(
+      `SELECT d.candidate_id, d.version, d.verdict, d.confidence, ${this.timing.ready} AS visible
+       FROM dossiers d JOIN candidates c ON c.id = d.candidate_id
+       WHERE visible > ? AND visible <= ? ${newest} ORDER BY visible`,
+    ).all(from, end);
+    if (this.replay) return this.upcomingVerdicts.between(from, to, load).map((data) => ({ event: "dossier", data }));
+    const recent = new Set<string>();
+    const rows: StreamEvents["dossier"][] = [];
+    for (const { visible, ...row } of load(to)) {
+      const key = `${row.candidate_id}:${row.version}`;
+      if (visible > to - OVERLAP_MS) recent.add(key);
+      if (!this.sentVerdicts.has(key)) rows.push(row);
+    }
+    this.sentVerdicts = recent;
     return rows.map((data) => ({ event: "dossier", data }));
   }
 
@@ -187,7 +225,7 @@ export const streamRoute: Route = {
   path: "/api/stream",
   handler: ({ req, url, app }) => {
     const clock = app.mode === "replay" ? replayClock(app.db, url) : null;
-    const session = new StreamSession(app.db, app.mode, clock === null ? Date.now : () => clock.now(), clock);
+    const session = new StreamSession(app.db, app.mode, clock === null ? Date.now : () => clock.now(), clock, url.searchParams.get("delta") === "1");
     const bytes = new TextEncoder();
     let timer: ReturnType<typeof setInterval> | undefined;
     const body = new ReadableStream<Uint8Array>({

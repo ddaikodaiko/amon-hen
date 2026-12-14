@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { gzipSync } from "node:zlib";
 import { join } from "node:path";
 import { openDb } from "../../src/db";
 import { fetchMetadata } from "../../src/ingest/digitraffic";
@@ -46,7 +47,7 @@ describe("import from the raw archive", () => {
 
   test("ends up as the live pipeline would: 30 s reduction, static data, health minutes", async () => {
     const db = openDb(":memory:");
-    const stats = importArchive(db, await writeArchive());
+    const stats = await importArchive(db, await writeArchive());
     expect(stats.files).toBe(2);
     expect(stats.messages).toBe(32);
     expect(db.query("SELECT 1 FROM positions").all()).toHaveLength(10);
@@ -58,9 +59,39 @@ describe("import from the raw archive", () => {
 
   test("--from and --to limit the window", async () => {
     const db = openDb(":memory:");
-    const stats = importArchive(db, await writeArchive(), { from: T0 + 60_000, to: T0 + 120_000 });
+    const stats = await importArchive(db, await writeArchive(), { from: T0 + 60_000, to: T0 + 120_000 });
+    expect(stats.files).toBe(1);
     expect(stats.messages).toBe(6);
     expect(stats.first).toBe(T0 + 60_000);
+  });
+
+  test("reads concatenated gzip, split Unicode and a final line without newline in order", async () => {
+    const root = await writeArchive();
+    const [path] = archiveFiles(root);
+    const db = openDb(":memory:");
+    const m = location(230000001);
+    const first = JSON.stringify({ t: T0, m });
+    const close = JSON.stringify({ t: T0 + 1, ev: "close" });
+    const metadata = { topic: "vessels-v2/230000001/metadata", data: { name: "Åland" } };
+    const rest = JSON.stringify({ t: T0, m: metadata, src: "rest" });
+    const padding = " ".repeat(65535 - rest.indexOf("Å"));
+    writeFileSync(path!, Buffer.concat([gzipSync(padding + rest + "\n" + first + "\n"), gzipSync(close)]));
+    await importArchive(db, root, { to: T0 + 60_000 });
+    expect(db.query("SELECT name FROM vessels").get()).toEqual({ name: "Åland" });
+    expect(db.query("SELECT connected, msg_count FROM ingest_minutes").get()).toEqual({ connected: 0, msg_count: 1 });
+    db.close();
+  });
+
+  test("a damaged gzip rolls back the file and releases the writer", async () => {
+    const root = await writeArchive();
+    const db = openDb(":memory:");
+    const line = JSON.stringify({ t: T0, m: location(230000001) }) + "\n";
+    const gz = gzipSync(line.repeat(2000));
+    writeFileSync(archiveFiles(root)[0]!, gz.subarray(0, -6));
+    await expect(importArchive(db, root)).rejects.toThrow();
+    expect(db.inTransaction).toBe(false);
+    expect(db.query("SELECT count(*) AS n FROM positions").get()).toEqual({ n: 0 });
+    db.close();
   });
 });
 

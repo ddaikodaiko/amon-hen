@@ -7,6 +7,7 @@ export interface Port {
   name: string;
   /** Each polygon is [outer ring, ...holes], rings as [lon, lat]. */
   polygons: PolygonCoords[];
+  bounds?: { south: number; north: number; west: number; east: number };
 }
 
 export interface PortFeature {
@@ -15,10 +16,19 @@ export interface PortFeature {
 }
 
 export function loadPorts(geojson: { features: PortFeature[] }): Port[] {
-  return geojson.features.map((f) => ({
-    name: f.properties?.name ?? "unnamed",
-    polygons: f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates,
-  }));
+  return geojson.features.map((f) => {
+    const polygons = f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates;
+    const bounds = { south: Infinity, north: -Infinity, west: Infinity, east: -Infinity };
+    for (const polygon of polygons) {
+      for (const [lon, lat] of polygon[0] ?? []) {
+        bounds.south = Math.min(bounds.south, lat);
+        bounds.north = Math.max(bounds.north, lat);
+        bounds.west = Math.min(bounds.west, lon);
+        bounds.east = Math.max(bounds.east, lon);
+      }
+    }
+    return { name: f.properties?.name ?? "unnamed", polygons, bounds };
+  });
 }
 
 /** Ray casting; ring points are [lon, lat]. */
@@ -39,7 +49,12 @@ export function inPolygon(lat: number, lon: number, polygon: PolygonCoords): boo
 
 /** Name of the berth or basin that contains the point, or null. */
 export function berthAt(lat: number, lon: number, ports: Port[]): string | null {
-  return ports.find((p) => p.polygons.some((poly) => inPolygon(lat, lon, poly)))?.name ?? null;
+  for (const port of ports) {
+    const b = port.bounds;
+    if (b && (lat < b.south || lat > b.north || lon < b.west || lon > b.east)) continue;
+    if (port.polygons.some((poly) => inPolygon(lat, lon, poly))) return port.name;
+  }
+  return null;
 }
 
 /**

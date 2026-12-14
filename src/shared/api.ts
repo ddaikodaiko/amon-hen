@@ -186,6 +186,8 @@ export interface StreamEvents {
   hello: { mode: Meta["mode"]; t: number; range: { start: number; end: number } | null; speed: number | null };
   /** Every second: the last position of each vessel heard from in the last 10 minutes. */
   positions: { t: number; vessels: VesselTick[] };
+  /** With ?delta=1, after the snapshot: changed rows and MMSIs to remove. */
+  delta: { t: number; vessels: VesselTick[]; removed: number[] };
   /** A gap the detector flagged, where the vessel went silent, and who it is. */
   candidate: {
     id: number;

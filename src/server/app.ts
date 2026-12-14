@@ -7,6 +7,7 @@ import { CANDIDATE_ROUTES } from "./routes/candidates";
 import { HEALTH_ROUTES } from "./routes/health";
 import { LABEL_ROUTES } from "./routes/labels";
 import { MAP_ROUTES } from "./routes/map";
+import { staticAsset } from "./static";
 import { streamRoute } from "./stream";
 
 export const NOTICE = "Educational project, no warranty";
@@ -45,10 +46,13 @@ function guard(route: Route, app: AppContext): void {
   throw new HttpError(403, "read_only", `${route.method} ${route.path} is not allowed in ${app.mode} mode`);
 }
 
-function serveStatic(panelDir: string, pathname: string): Response {
+async function serveStatic(req: Request, panelDir: string, pathname: string): Promise<Response> {
   const root = resolve(panelDir);
   const file = resolve(join(root, decodeURIComponent(pathname)));
   if ((file === root || file.startsWith(root + sep)) && existsSync(file) && statSync(file).isFile()) {
+    if (file.startsWith(join(root, "_app", "immutable") + sep)) {
+      return staticAsset(req, file, "public, max-age=31536000, immutable");
+    }
     return new Response(Bun.file(file));
   }
   // Client-side routes (/cases/12) all load the SPA shell.
@@ -77,7 +81,7 @@ export function createApp(app: AppContext, opts: AppOptions = {}): (req: Request
       if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "method_not_allowed", "static files are read-only");
       return opts.panelDir === undefined
         ? errorResponse(404, "panel_not_built", "no panel directory configured")
-        : serveStatic(opts.panelDir, url.pathname);
+        : await serveStatic(req, opts.panelDir, url.pathname);
     } catch (err) {
       if (err instanceof HttpError) return errorResponse(err.status, err.code, err.message);
       console.error(err);

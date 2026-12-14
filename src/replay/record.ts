@@ -31,10 +31,9 @@ export interface RecordStats {
  * earlier, as new ones.
  */
 const POSITIONS: Record<RecordingKind, string> = {
-  demo: `SELECT mmsi, ts, lat, lon, sog, cog, heading, nav_status FROM (
-           SELECT *, row_number() OVER (PARTITION BY mmsi, ts / 60000 ORDER BY ts) AS n
-           FROM main.positions WHERE ts >= $from AND ts < $to)
-         WHERE n = 1`,
+  // With a single min(), SQLite takes all bare columns from that first fix.
+  demo: `SELECT mmsi, min(ts) AS first_ts, lat, lon, sog, cog, heading, nav_status
+         FROM main.positions WHERE ts >= $from AND ts < $to GROUP BY ts / 60000, mmsi`,
   eval: "SELECT mmsi, ts, lat, lon, sog, cog, heading, nav_status FROM main.positions WHERE ts >= $from AND ts < $to",
 };
 
@@ -50,12 +49,22 @@ export function record(src: Database, opts: RecordOptions): RecordStats {
   try {
     stats = src.transaction(() => {
       run(`CREATE TEMP TABLE window_candidates AS SELECT id FROM main.candidates WHERE gap_start >= $from AND gap_start < $to`);
-      run(`CREATE TEMP TABLE window_positions AS ${POSITIONS[opts.kind]}`);
+      // The read-only demo has at most one fix per (ts, mmsi). Store rows in
+      // time order directly, avoiding a separate timestamp index and row IDs.
+      if (opts.kind === "demo") {
+        src.run(`DROP TABLE out.positions;
+          CREATE TABLE out.positions (
+            mmsi INTEGER NOT NULL REFERENCES vessels (mmsi), ts INTEGER NOT NULL,
+            lat REAL NOT NULL, lon REAL NOT NULL, sog REAL, cog REAL, heading REAL, nav_status INTEGER,
+            PRIMARY KEY (ts, mmsi)
+          ) WITHOUT ROWID;`);
+      }
       const vessels = run(
         `INSERT INTO out.vessels SELECT * FROM main.vessels WHERE mmsi IN (
-           SELECT mmsi FROM temp.window_positions UNION SELECT mmsi FROM main.candidates WHERE id IN (SELECT id FROM temp.window_candidates))`,
+           SELECT mmsi FROM main.positions WHERE ts >= $from AND ts < $to UNION SELECT mmsi FROM main.candidates WHERE id IN (SELECT id FROM temp.window_candidates))`,
       );
-      const positions = run("INSERT INTO out.positions SELECT * FROM temp.window_positions");
+      const positions = run(`INSERT INTO out.positions ${POSITIONS[opts.kind]}`);
+      if (opts.kind === "demo") src.run("CREATE INDEX out.positions_mmsi_ts ON positions (mmsi, ts)");
       run("INSERT INTO out.ingest_minutes SELECT * FROM main.ingest_minutes WHERE minute_ts >= $from AND minute_ts < $to");
       run("INSERT INTO out.outages SELECT * FROM main.outages WHERE start_ts < $to AND (end_ts IS NULL OR end_ts > $from)");
       // The 7-day aggregate the agent looked at.
@@ -75,7 +84,6 @@ export function record(src: Database, opts: RecordOptions): RecordStats {
       src.query("INSERT INTO out.recordings (start_ts, end_ts, kind, path) VALUES (?, ?, ?, ?)").run(...recording);
       src.query("INSERT INTO main.recordings (start_ts, end_ts, kind, path) VALUES (?, ?, ?, ?)").run(...recording);
       run("DROP TABLE temp.window_candidates");
-      run("DROP TABLE temp.window_positions");
       return { positions, vessels, candidates, dossiers, steps, labels };
     })();
   } finally {

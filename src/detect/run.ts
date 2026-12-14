@@ -6,7 +6,7 @@ import { loadPorts, type Port } from "../geo/polygons";
 import { healthClosedUntil } from "../ingest/health";
 import type { AisClass } from "../ingest/parse";
 import { type Outage, overlapsOutage, startExclusion } from "./exclusions";
-import { type Fix, findGaps, type Gap, thresholdFor } from "./gaps";
+import { type Fix, type Gap, GapScan, thresholdFor } from "./gaps";
 
 // Turns silences into candidates and moves them along: detected → discarded | pending
 // (data-model.md, "Estados de un candidato").
@@ -52,8 +52,8 @@ export function runDetector(db: Database, now: number, opts: DetectorOptions = {
   const lastBefore = db.query<Fix, [number, number]>(
     "SELECT ts, lat, lon, sog, cog, nav_status FROM positions WHERE mmsi = ? AND ts < ? ORDER BY ts DESC LIMIT 1",
   );
-  const between = db.query<Fix, [number, number, number]>(
-    "SELECT ts, lat, lon, sog, cog, nav_status FROM positions WHERE mmsi = ? AND ts >= ? AND ts < ? ORDER BY ts",
+  const between = db.query<Fix & { mmsi: number }, [number, number]>(
+    "SELECT mmsi, ts, lat, lon, sog, cog, nav_status FROM positions WHERE ts >= ? AND ts < ? ORDER BY ts",
   );
   const existing = db.query<{ id: number; gap_end: number | null; state: string }, [number, number]>(
     "SELECT id, gap_end, state FROM candidates WHERE mmsi = ? AND gap_start = ?",
@@ -101,11 +101,15 @@ export function runDetector(db: Database, now: number, opts: DetectorOptions = {
   }
 
   db.transaction(() => {
-    // Each vessel's last fix already scanned, then the new ones: no pair of fixes is missed.
+    // One sequential scan of the new interval. Delay inserts until the end so IDs
+    // still follow vessel order, even when the tracks are interleaved.
+    const tracks = new Map<number, { cls: AisClass; scan: GapScan }>();
     for (const { mmsi, ais_class } of vessels.all()) {
-      const prev = lastBefore.get(mmsi, scanned);
-      const fixes = [...(prev === null ? [] : [prev]), ...between.all(mmsi, scanned, horizon)];
-      for (const gap of findGaps(fixes, thresholdFor(ais_class), horizon)) record(mmsi, ais_class, gap);
+      tracks.set(mmsi, { cls: ais_class, scan: new GapScan(thresholdFor(ais_class), lastBefore.get(mmsi, scanned)) });
+    }
+    for (const fix of between.iterate(scanned, horizon)) tracks.get(fix.mmsi)!.scan.push(fix);
+    for (const [mmsi, { cls, scan }] of tracks) {
+      for (const gap of scan.finish(horizon)) record(mmsi, cls, gap);
     }
 
     const outages = db.query<Outage, []>("SELECT start_ts, end_ts FROM outages").all();

@@ -85,6 +85,28 @@ describe("panel files", () => {
     expect(await (await call("public", "GET", "/cases/12")).text()).toContain("<title>Vigía</title>");
   });
 
+  test("immutable assets negotiate gzip and cached responses remain readable", async () => {
+    const text = "console.log(1);".repeat(200);
+    mkdirSync(join(panelDir, "_app", "immutable"));
+    writeFileSync(join(panelDir, "_app", "immutable", "test.mjs"), text);
+    const handler = app("public");
+    const load = (encoding: string) => handler(new Request("http://localhost/_app/immutable/test.mjs", {
+      headers: { "accept-encoding": encoding },
+    }));
+    for (let i = 0; i < 2; i++) {
+      const res = await load("br, gzip");
+      expect(res.headers.get("vary")).toBe("Accept-Encoding");
+      expect(res.headers.get("cache-control")).toContain("immutable");
+      expect(res.headers.get("content-encoding")).toBe("gzip");
+      const bytes = await res.bytes();
+      expect(bytes.length).toBeLessThan(text.length);
+      expect(new TextDecoder().decode(Bun.gunzipSync(bytes.slice()))).toBe(text);
+    }
+    const plain = await load("gzip;q=0, br");
+    expect(plain.headers.has("content-encoding")).toBe(false);
+    expect(await plain.text()).toBe(text);
+  });
+
   test("never serves files outside the panel directory", async () => {
     const res = await call("public", "GET", "/%2e%2e/%2e%2e/etc/passwd");
     expect(await res.text()).toContain("<title>Vigía</title>");

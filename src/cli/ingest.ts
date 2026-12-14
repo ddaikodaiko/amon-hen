@@ -38,7 +38,7 @@ if (args["from-archive"] !== undefined) {
   const existing = db.query<{ n: number }, []>("SELECT count(*) AS n FROM ingest_minutes").get()?.n ?? 0;
   if (existing > 0) log(`warning: ${config.dbPath} already has ${existing} health minutes; counts may add up twice`);
   const t0 = performance.now();
-  const stats = importArchive(db, dir, range, (path, s) =>
+  const stats = await importArchive(db, dir, range, (path, s) =>
     log(`${path}: ${s.messages} messages so far, ${s.stored} stored`),
   );
   const span =
