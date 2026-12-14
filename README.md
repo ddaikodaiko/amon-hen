@@ -2,9 +2,11 @@
 
 **An AI analyst that watches the Gulf of Finland for ships that go silent, and says, with evidence, whether each one fell out of receiver range or likely switched its transponder off.**
 
-[Watch the 32-second showcase](docs/media/amon-hen.mp4) · Follow the BALT FLOT 4 alert from the map to the AIS tracks of four nearby ships. Spanish captions and instrumental music.
+[![Amon Hen follows the BALT FLOT 4 alert from the Gulf of Finland map to the AIS tracks of four nearby ships](docs/media/showcase.gif)][showcase]
 
-![The map replaying the recording of 19 October 2026 at 300 times real speed: ships move along the gulf, and each column is a ship that went silent](docs/media/map.gif)
+[▶ Watch the full 32-second video][showcase] · Spanish on-screen text and instrumental music.
+
+[showcase]: https://raw.githubusercontent.com/ddaikodaiko/amon-hen/66789ba85c638c694e589c827b676cf7facfc84f/docs/media/amon-hen.mp4
 
 Ships broadcast their position over AIS. When one goes silent, the usual reason is mundane: the shore receivers could not hear it. Sometimes the transponder was switched off, which is what a ship does when it does not want to be followed. Amon Hen records the public AIS feed of the Gulf of Finland, detects the silences, and has an LLM agent investigate each one with tools over the recorded data. Every verdict comes with the evidence it rests on and the full trace of how the agent got there. The agent is then measured against a naive rule on cases labelled by hand, blind.
 
@@ -18,7 +20,9 @@ Ships broadcast their position over AIS. When one goes silent, the usual reason 
 
 ## See it work
 
-Above, the map replays the real recording of 19 October 2026 at 300 times real speed. Ships move along the gulf with their last 20 minutes of route. Each column is a ship that went silent, taller the longer the silence, coloured by the AI analyst's verdict once it has one. Most of them gather at the Russian end, which the Finnish receivers hear worst.
+![The map replaying the recording of 19 October 2026 at 300 times real speed: ships move along the gulf, and each column is a ship that went silent](docs/media/map.gif)
+
+The map replays the real recording of 19 October 2026 at 300 times real speed. Ships move along the gulf with their last 20 minutes of route. Each column is a ship that went silent, taller the longer the silence, coloured by the AI analyst's verdict once it has one. Most of them gather at the Russian end, which the Finnish receivers hear worst.
 
 ![One alert, from the list to the analyst's verdict and the trace of its investigation](docs/media/case.gif)
 
